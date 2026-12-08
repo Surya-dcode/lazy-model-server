@@ -1,7 +1,10 @@
 # lazy-model-server
 
-A small FastAPI model server that loads each model the first time it is asked for, and unloads
-models to stay inside a memory budget.
+A small FastAPI model server that loads each model the first time it is asked for and unloads
+models to stay inside a memory budget. Instead of sizing a container for the sum of every model
+it might serve, you size it for a budget and let rarely used models load on demand. In the demo
+below, loading everything at startup held 371 MB, while lazy loading started at 51 MB and never
+went above 290 MB with all four models in use.
 
 [![CI](https://github.com/Surya-dcode/lazy-model-server/actions/workflows/ci.yml/badge.svg)](https://github.com/Surya-dcode/lazy-model-server/actions/workflows/ci.yml)
 
@@ -31,8 +34,8 @@ The container can then be sized for the budget instead of for the sum of all mod
 
 ## The trade-off: cold starts
 
-The first request to an unloaded model waits for the load. In the demo below that is 0.7 to
-1.25 seconds against 0 to 3 ms for a warm request, and for a large real model it can be much
+The first request to an unloaded model waits for the load. In the demo below that wait was
+0.7 to 1.25 seconds, against 0 to 3 ms for a warm request, and a large real model can take much
 longer. Two settings control which models pay this cost:
 
 - **`pin: true`** keeps a model loaded once it is loaded. It is never evicted and never idle
@@ -53,7 +56,8 @@ Other limits to know about:
   requests, a load returns `503` with `Retry-After: 1` instead of waiting.
 - **One budget per process.** With several uvicorn workers, each worker has its own registry
   and its own budget. Set `max_memory_mb` per worker.
-- **GPU memory is not measured.** Declare `memory_mb` for GPU models. See below.
+- **GPU memory is not measured.** Declare `memory_mb` for GPU models (see "Measuring memory"
+  below).
 
 ## Quick start
 
@@ -112,7 +116,7 @@ models:
 ```
 
 If `predict` raises `ValueError` or `TypeError`, the server answers `422 invalid_input`. Any
-other exception is `500 predict_failed`.
+other exception returns `500 predict_failed`.
 
 ## Configuration reference
 
@@ -190,7 +194,7 @@ otherwise by how much the process RSS (resident set size, read with psutil) grew
 load. The measured delta is always recorded and shown in `/models` as `measured_mb`, so the
 two can be compared.
 
-The measured delta is a rough number. Things that make it wrong:
+The measured delta is only a rough number. Several things can throw it off:
 
 - **Allocator caching.** Python and the C allocator keep freed memory for reuse. A load can
   reuse memory freed by an earlier unload and show a delta near zero, and an unload may not
